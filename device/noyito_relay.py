@@ -1,19 +1,27 @@
 # class to control USB device, specifically Noyito relay
 
 import pywinusb.hid as hid
-from time import sleep
+import time
 
 USB_CFG_VENDOR_ID = 0x16c0  # Should suit, if not check ID with a tool like USBDeview
 USB_CFG_DEVICE_ID = 0x05DF  # Should suit, if not check ID with a tool like USBDeview
 
 
 class USBRelay() :
-    def __init__(self,vendor=USB_CFG_VENDOR_ID,device=USB_CFG_DEVICE_ID) :
+    def __init__(self,vendor=USB_CFG_VENDOR_ID,device=USB_CFG_DEVICE_ID,logger=None) :
         """ Initialize USB device
         """
+        print('Init Noyito relay')
         filter = hid.HidDeviceFilter(vendor_id=USB_CFG_VENDOR_ID, product_id=USB_CFG_DEVICE_ID)
         hid_device = filter.get_devices()
         self.device = hid_device[0]
+        self.maxswitch = 1
+        self.description = 'Noyito USB relay'
+        self.name = 'USB relay'
+        self.minswitchvalue = 0
+        self.maxswitchvalue = 1
+        self.canasync = False
+        self.connected=False
         self.open_device()
         
     def open_device(self):
@@ -25,6 +33,7 @@ class USBRelay() :
                 self.get_report()
             else:
                 print("Device already opened")
+            self.connected=True
         else:
             print("Device is not active")
 
@@ -112,4 +121,40 @@ class USBRelay() :
         """ Return if specified relay is on
         """
         return self.read_relay_status(relay_number) > 0
+
+    def connected(self,state) :
+        print('connected',state)
+        return state
+
+    def canwrite(self,id) :
+        return True
+
+    def disconnect(self) :
+        self.connected(False)
+
+    def get_description(self,id) :
+        return '{:s}, channel {:d}'.format(self.description,id)
+
+    def get_name(self,id) :
+        return self.name
+
+    def get_minvalue(self,id) :
+        return self.minswitchvalue
+
+    def get_maxvalue(self,id) :
+        return self.maxswitchvalue
+
+    def set_state(self,id,val) :
+        if val :
+            self.on_relay(id+1)
+        else :
+            self.off_relay(id+1)
+        time.sleep(1)
+
+    def set_value(self,id,val) :
+        self.set_state(id,val)
+
+    def getswitch(self,id) :
+        return self.is_relay_on(id+1)
+
 
