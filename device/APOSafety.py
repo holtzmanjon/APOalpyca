@@ -21,6 +21,10 @@ class APOSafety :
         self.warnonly = warnonly
         self.override_timer = None
         self.override_time = 0
+        self.nfail_35m = 0
+        self.last_stat35m = 'unknown'
+        self.nfail_25m = 0
+        self.last_stat25m = 'unknown'
         try: os.remove('OVERRIDE')
         except FileNotFoundError : pass
 
@@ -67,54 +71,60 @@ class APOSafety :
         """
         sock = socket(AF_INET, SOCK_DGRAM)
         sock.sendto(messout, ('10.75.0.152', 6251))
+        sock.settimeout(2)
         messin, server = sock.recvfrom(1024)
         sock.close()
-        messin=messin.decode()
 
-        # strip off beginning.
-        # replace = with =', and replace space with space'
-        # for example dewPoint=14.0 becomes dewPoint='14.0'
-        start = messin.find('timeStamp')
-        stop = messin.find('end')
-        stuff = messin[start:stop].replace ("=","='").replace (" ","'; ")
+        try :
+            messin=messin.decode()
+            # strip off beginning.
+            # replace = with =', and replace space with space'
+            # for example dewPoint=14.0 becomes dewPoint='14.0'
+            start = messin.find('timeStamp')
+            stop = messin.find('end')
+            stuff = messin[start:stop].replace ("=","='").replace (" ","'; ")
 
-        # exec - causes the pieces to become global variables
-        ldict={}
-        exec(stuff,globals(),ldict)
-        encl35m=ldict['encl35m']
-        encl25m=ldict['encl25m']
-        if verbose:
-            print('encl35m: {:s}  encl25m: {:s}'.format(encl35m,encl25m))
+            # exec - causes the pieces to become global variables
+            ldict={}
+            exec(stuff,globals(),ldict)
+            encl35m=ldict['encl35m']
+            encl25m=ldict['encl25m']
+            if verbose:
+                print('encl35m: {:s}  encl25m: {:s}'.format(encl35m,encl25m))
 
-        try:
-            encl35m
-        except NameError:
-            encl35m = "-1"
+            try:
+                encl35m
+            except NameError:
+                encl35m = "-1"
 
-        safe35m = False
-        if ( encl35m == "-1" ) :
-            stat35m="unknown"
-        elif ( encl35m == "open" ) :
-            stat35m="open"
-        else:
-            stat35m="closed"
+            safe35m = False
+            if ( encl35m == "-1" ) :
+                stat35m="unknown"
+            elif ( encl35m == "open" ) :
+                stat35m="open"
+            else:
+                stat35m="closed"
 
-        try:
-            encl25m
-        except NameError:
-            encl25m = "-1"
+            try:
+                encl25m
+            except NameError:
+                encl25m = "-1"
 
-        safe25m = False
-        #print('encl25m: ', encl25m)
-        if ( encl25m == "-1" ) :
-            stat25m="unknown"
-            if self.use25m : safe=False
-        elif ( encl25m == "1" ) :
-            stat25m="open"
-        else:
-            stat25m="closed"
+            safe25m = False
+            #print('encl25m: ', encl25m)
+            if ( encl25m == "-1" ) :
+                stat25m="unknown"
+                if self.use25m : safe=False
+            elif ( encl25m == "1" ) :
+                stat25m="open"
+            else:
+                stat25m="closed"
 
-        return stat35m, stat25m
+            self.nfail_35m = 0
+            return stat35m, stat25m
+        except :
+            self.nfail_35m += 1
+            return "unknown", "unknown"
 
     def oldencl25Open(self,verbose=False):
         """ Get 2.5m status from 10.25.1.139
@@ -134,9 +144,10 @@ class APOSafety :
 
     def encl25Open(self,verbose=False) :
 
-        conn = create_connection(("10.25.1.139", 19991))
-        buffer = b""
+        try : conn = create_connection(("10.25.1.230", 19991),timeout=1)
+        except : return "unknown"
 
+        buffer = b""
         iter=0
         while iter<10:
             data = conn.recv(15024)
@@ -152,8 +163,10 @@ class APOSafety :
 
         if iter>=10 : 
             print('encl25Open iter>=10')
+            self.nfail_25m += 1
             return "unknown"
         
+        self.nfail_25m = 0
         bldg_clear_az = (response["plc_words_158"] & 0x10) != 0
         bldg_clear_alt = (response["plc_words_157"] & 0x02) != 0
 
@@ -171,6 +184,14 @@ class APOSafety :
         try :stat25m = self.encl25Open(verbose=verbose)
         except : stat25m = 'unknown'
 
+        # if status unknown (failed query), use last status once
+        if stat35m == 'unknown' and self.nfail_35m < 2 :
+            stat35m = self.last_stat35m
+        self.last_stat35m = stat35m
+        if stat25m == 'unknown' and self.nfail_25m < 2 :
+            stat25m = self.last_stat25m
+        self.last_stat25m = stat25m
+      
         safe25m = False
         safe35m = False
         if stat35m == "open" : safe35m = True
